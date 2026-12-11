@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -46,5 +48,23 @@ func TestRateLimiterCapacityNeverResetsLiveQuotas(t *testing.T) {
 	l.configure(2, time.Second)
 	if len(l.clients) != 0 || len(l.expires) != 0 {
 		t.Fatal("window change left stale expirations")
+	}
+}
+
+func TestGlobalKeyLimitsForgedClientAddresses(t *testing.T) {
+	l := newRateLimiter(2, time.Minute)
+	served := 0
+	h := l.keyedMiddleware(globalKey, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { served++ }))
+	codes := make([]int, 0, 3)
+	for i := 0; i < 3; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/login", nil)
+		req.RemoteAddr = fmt.Sprintf("203.0.113.%d:4000", i+1)
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", i+1))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		codes = append(codes, rec.Code)
+	}
+	if served != 2 || codes[2] != http.StatusTooManyRequests {
+		t.Fatalf("served=%d codes=%v", served, codes)
 	}
 }

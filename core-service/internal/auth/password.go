@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	defaultScryptN      = 1 << 14
+	// OWASP's scrypt guidance: N=2^15, r=8, p=3 (about 32 MiB per hash).
+	defaultScryptN      = 1 << 15
 	defaultScryptR      = 8
-	defaultScryptP      = 1
+	defaultScryptP      = 3
 	defaultScryptKeyLen = 64
 	passwordSaltLen     = 16
 )
@@ -45,6 +46,12 @@ func HashPassword(password string) (PasswordHash, error) {
 		return PasswordHash{}, fmt.Errorf("derive password hash: %w", err)
 	}
 	return PasswordHash{Algo: "scrypt", Salt: salt, Hash: hash, N: defaultScryptN, R: defaultScryptR, P: defaultScryptP, KeyLen: defaultScryptKeyLen}, nil
+}
+
+// NeedsRehash reports whether the hash was derived with a lower scrypt cost
+// than the current defaults, so a successful login can upgrade it.
+func (p PasswordHash) NeedsRehash() bool {
+	return p.Algo == "scrypt" && (p.N < defaultScryptN || p.R < defaultScryptR || p.P < defaultScryptP)
 }
 
 func VerifyPassword(password string, stored PasswordHash) bool {
