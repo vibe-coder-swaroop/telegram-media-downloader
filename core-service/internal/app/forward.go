@@ -624,6 +624,9 @@ func manualForwardSettings(cfg map[string]any, groupID, destination, caption str
 			accountID = toString(group["monitorAccount"])
 		}
 	}
+	if accountID == "" {
+		accountID = soleAccountID(cfg)
+	}
 	mode := "source_info"
 	if caption != "" {
 		mode = "override"
@@ -1222,7 +1225,7 @@ func forwardSettings(cfg map[string]any, groupID string) (settings map[string]an
 		}
 		stored, _ := group["autoForward"].(map[string]any)
 		if stored == nil {
-			return nil, toString(group["forwardAccount"]), false
+			return nil, forwardAccountFor(cfg, group), false
 		}
 		settings = cloneMap(stored)
 		if _, present := settings["directForward"]; !present {
@@ -1233,9 +1236,37 @@ func forwardSettings(cfg map[string]any, groupID string) (settings map[string]an
 		if _, routed := settings["routes"]; !routed && !hasForwardDestination(settings) {
 			settings["destination"] = "storage"
 		}
-		return settings, toString(group["forwardAccount"]), settings["enabled"] == true
+		return settings, forwardAccountFor(cfg, group), settings["enabled"] == true
 	}
 	return nil, "", false
+}
+
+// forwardAccountFor is the account that sends a chat's forwards: the one chosen
+// for the chat, or the only connected account when none was chosen.
+func forwardAccountFor(cfg, group map[string]any) string {
+	if id := toString(group["forwardAccount"]); id != "" {
+		return id
+	}
+	return soleAccountID(cfg)
+}
+
+// soleAccountID returns the id of the only connected account, or "" when none
+// or several are connected. With a single account there is nothing to choose.
+func soleAccountID(cfg map[string]any) string {
+	list, _ := cfg["accounts"].([]any)
+	id := ""
+	for _, raw := range list {
+		account, _ := raw.(map[string]any)
+		candidate := toString(account["id"])
+		if candidate == "" {
+			continue
+		}
+		if id != "" {
+			return ""
+		}
+		id = candidate
+	}
+	return id
 }
 
 func autoForwardEnabled(cfg map[string]any, groupID string) bool {
