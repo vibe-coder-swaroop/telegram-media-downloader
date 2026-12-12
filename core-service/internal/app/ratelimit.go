@@ -106,8 +106,17 @@ func clientKey(r *http.Request) string {
 	return "invalid-client"
 }
 func (l *rateLimiter) middleware(next http.Handler) http.Handler {
+	return l.keyedMiddleware(clientKey, next)
+}
+
+// globalKey buckets every caller together. A limiter that uses it still bounds
+// attempts when per-client keys can be forged (a spoofed X-Forwarded-For) or
+// rotated (many addresses).
+func globalKey(*http.Request) string { return "global" }
+
+func (l *rateLimiter) keyedMiddleware(key func(*http.Request) string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		allowed, remaining, reset := l.allow(clientKey(r), time.Now())
+		allowed, remaining, reset := l.allow(key(r), time.Now())
 		l.mu.Lock()
 		limit, window, message := l.limit, l.window, l.message
 		l.mu.Unlock()

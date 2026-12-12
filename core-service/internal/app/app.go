@@ -121,6 +121,7 @@ type App struct {
 	clusterSockets       *clusterSockets
 	clusterSweep         clusterSweepState
 	loginRL              *rateLimiter
+	loginGlobalRL        *rateLimiter
 	handler              http.Handler
 	configMu             sync.Mutex
 	dedupMu              sync.Mutex
@@ -247,7 +248,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		ttl = 7 * 24 * time.Hour
 	}
 	read := dbread.NewHandler(filepath.Join(cfg.DataDir, "db.sqlite"), nil)
-	a := &App{db: db, sessions: auth.NewSessionStore(db.Writer, cookie, ttl), hub: ws.NewHub(64), read: read, config: auth.ConfigStore{DB: db.Writer}, jobs: jobs.NewTracker(), dataDir: cfg.DataDir, loginRL: newRateLimiter(10, 15*time.Minute), setupRL: newRateLimiter(20, 15*time.Minute), secureCookies: cfg.SecureCookies, output: cfg.Output, resetTokens: make(map[string]time.Time), dedupLastScan: map[string]any{}, dedupScanStatus: dedupIdleStatus("dedupScan"), dedupDeleteStatus: dedupIdleStatus("dedupDelete"), leaveBatchStatus: dedupIdleStatus("chatLeaveBatch"), updateStatus: dedupIdleStatus("autoUpdate"), faststartStatus: faststartIdleStatus(), faststartLastRun: map[string]any{}, thumbBuildStatus: thumbsIdleStatus("thumbsBuild"), thumbRebuildStatus: thumbsIdleStatus("thumbsRebuild"), dbIntegrityStatus: maintenanceIdleStatus("dbIntegrity"), filesVerifyStatus: maintenanceIdleStatus("filesVerify"), reindexStatus: maintenanceIdleStatus("reindex"), vacuumStatus: maintenanceIdleStatus("dbVacuum"), nsfw: newNSFWRuntime()}
+	a := &App{db: db, sessions: auth.NewSessionStore(db.Writer, cookie, ttl), hub: ws.NewHub(64), read: read, config: auth.ConfigStore{DB: db.Writer}, jobs: jobs.NewTracker(), dataDir: cfg.DataDir, loginRL: newRateLimiter(10, 15*time.Minute), loginGlobalRL: newRateLimiter(100, 15*time.Minute), setupRL: newRateLimiter(20, 15*time.Minute), secureCookies: cfg.SecureCookies, output: cfg.Output, resetTokens: make(map[string]time.Time), dedupLastScan: map[string]any{}, dedupScanStatus: dedupIdleStatus("dedupScan"), dedupDeleteStatus: dedupIdleStatus("dedupDelete"), leaveBatchStatus: dedupIdleStatus("chatLeaveBatch"), updateStatus: dedupIdleStatus("autoUpdate"), faststartStatus: faststartIdleStatus(), faststartLastRun: map[string]any{}, thumbBuildStatus: thumbsIdleStatus("thumbsBuild"), thumbRebuildStatus: thumbsIdleStatus("thumbsRebuild"), dbIntegrityStatus: maintenanceIdleStatus("dbIntegrity"), filesVerifyStatus: maintenanceIdleStatus("filesVerify"), reindexStatus: maintenanceIdleStatus("reindex"), vacuumStatus: maintenanceIdleStatus("dbVacuum"), nsfw: newNSFWRuntime()}
 	a.gateForwards = cfg.RequireMonitorForwards
 	a.restart = cfg.Restart
 	// bootID tells the dashboard that a restart has finished.
@@ -304,13 +305,15 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "tgdl-server"})
 	})
 	mux.HandleFunc("GET /api/auth_check", a.handleAuthCheck)
-	mux.Handle("POST /api/login", a.loginRL.middleware(http.HandlerFunc(a.handleLogin)))
+	// The global limiter caps password guesses even if client addresses are
+	// forged or rotated; the per-client limiter still stops one noisy caller.
+	mux.Handle("POST /api/login", a.loginRL.middleware(a.loginGlobalRL.keyedMiddleware(globalKey, http.HandlerFunc(a.handleLogin))))
 	mux.HandleFunc("POST /api/logout", a.handleLogout)
 	mux.Handle("POST /api/auth/setup", a.setupRL.middleware(http.HandlerFunc(a.handleSetup)))
 	mux.Handle("POST /api/auth/change-password", a.loginRL.middleware(a.requireAdmin(http.HandlerFunc(a.handleChangePassword))))
 	mux.Handle("POST /api/auth/guest-password", a.requireAdmin(http.HandlerFunc(a.handleGuestPassword)))
 	mux.Handle("POST /api/auth/reset/request", a.loginRL.middleware(http.HandlerFunc(a.handleResetRequest)))
-	mux.Handle("POST /api/auth/reset/confirm", a.loginRL.middleware(http.HandlerFunc(a.handleResetConfirm)))
+	mux.Handle("POST /api/auth/reset/confirm", a.loginRL.middleware(a.loginGlobalRL.keyedMiddleware(globalKey, http.HandlerFunc(a.handleResetConfirm))))
 	mux.Handle("POST /api/downloads/pin", a.requireAdmin(http.HandlerFunc(a.handleBatchPin)))
 	mux.Handle("POST /api/downloads/{id}/pin", a.requireAdmin(http.HandlerFunc(a.handlePin)))
 	mux.Handle("POST /api/forward-queue", a.requireAdmin(http.HandlerFunc(a.handleManualForwardEnqueue)))

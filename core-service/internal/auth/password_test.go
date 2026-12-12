@@ -31,3 +31,20 @@ func TestVerifyPasswordMatchesNodeScryptWireFixture(t *testing.T) {
 		t.Fatal("Node scrypt fixture did not verify")
 	}
 }
+
+func TestPasswordHashNeedsRehash(t *testing.T) {
+	old := PasswordHash{Algo: "scrypt", N: 1 << 14, R: 8, P: 1}
+	if !old.NeedsRehash() {
+		t.Fatal("legacy cost should be upgraded")
+	}
+	fresh, err := HashPassword("correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.NeedsRehash() {
+		t.Fatal("a fresh hash should not need an upgrade")
+	}
+	if !VerifyPassword("correct horse", fresh) {
+		t.Fatal("fresh hash did not verify")
+	}
+}
