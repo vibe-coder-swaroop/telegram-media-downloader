@@ -1537,11 +1537,11 @@ func (a *App) forward(ctx context.Context, job forwardJob) {
 			reason = "Telegram FloodWait; automatically retrying after the requested wait"
 			job.attempts = max(0, job.attempts-1)
 		}
-		if status == "failed" && job.queueID > 0 && job.attempts < 3 && !job.noAutoRetry && ctx.Err() == nil {
+		if status == "failed" && job.queueID > 0 && job.attempts < forwardMaxAttempts && !job.noAutoRetry && ctx.Err() == nil {
 			status = "pending"
 			reason = ""
 			if job.retryAt <= time.Now().UnixMilli() {
-				job.retryAt = time.Now().Add(time.Second * time.Duration(1<<max(0, job.attempts-1))).UnixMilli()
+				job.retryAt = time.Now().Add(forwardRetryDelay(job.attempts)).UnixMilli()
 			}
 		}
 		a.finishForwardQueue(context.WithoutCancel(ctx), job, status, reason)
@@ -1691,6 +1691,18 @@ func (a *App) forward(ctx context.Context, job forwardJob) {
 	}
 	job.stage = "complete"
 	status = "forwarded"
+}
+
+// forwardMaxAttempts is how many times a job is tried before it stays failed
+// and waits for an operator.
+const forwardMaxAttempts = 5
+
+// forwardRetryDelay is how long a job waits after its nth failed attempt. The
+// gaps grow so a short network or Telegram outage does not use up every
+// attempt within a few seconds; a FloodWait uses its own retry time instead.
+func forwardRetryDelay(attempts int) time.Duration {
+	delays := [...]time.Duration{2 * time.Second, 10 * time.Second, 45 * time.Second, 3 * time.Minute}
+	return delays[min(max(attempts, 1), len(delays))-1]
 }
 
 func ambiguousDeliveryError(err error) bool {
